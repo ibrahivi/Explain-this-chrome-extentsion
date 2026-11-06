@@ -14,6 +14,10 @@ const LANGUAGE_NAMES = {
   ar: "Arabic"
 };
 
+// Newest in-flight explain per tab. Older fetches are ignored when they finish.
+const latestRequestByTab = new Map();
+let requestCounter = 0;
+
 // Recreate the menu cleanly on install/update (avoids duplicate-id errors)
 chrome.runtime.onInstalled.addListener(() => {
   chrome.contextMenus.removeAll(() => {
@@ -55,7 +59,11 @@ async function handleExplainClick(info, tab) {
 
   const { apiKey, language } = await chrome.storage.local.get(["apiKey", "language"]);
   const lang = language || "en";
-  console.log("[Explain This] Preferences", { lang, hasApiKey: Boolean(apiKey) });
+
+  // This click supersedes any explain already running on the same tab.
+  const requestId = ++requestCounter;
+  latestRequestByTab.set(tab.id, requestId);
+  console.log("[Explain This] Preferences", { lang, hasApiKey: Boolean(apiKey), requestId });
 
   // Inject content.js, then drive the UI via executeScript (more reliable than
   // sendMessage right after a fresh inject).
@@ -66,27 +74,40 @@ async function handleExplainClick(info, tab) {
     return;
   }
 
-  await tellContentScript(tab.id, { type: "SHOW_LOADING", lang });
+  if (!isLatestRequest(tab.id, requestId)) return;
+
+  await tellContentScript(tab.id, { type: "SHOW_LOADING", lang, requestId });
 
   if (!apiKey) {
     console.warn("[Explain This] No API key saved");
-    await tellContentScript(tab.id, { type: "SHOW_ERROR", lang, messageKey: "noKey" });
+    if (!isLatestRequest(tab.id, requestId)) return;
+    await tellContentScript(tab.id, { type: "SHOW_ERROR", lang, messageKey: "noKey", requestId });
     return;
   }
 
   try {
     const explanation = await getExplanation(selectedText, apiKey, lang);
+    if (!isLatestRequest(tab.id, requestId)) {
+      console.log("[Explain This] Discarding stale result", requestId);
+      return;
+    }
     console.log("[Explain This] Got explanation, length:", explanation.length);
-    await tellContentScript(tab.id, { type: "SHOW_RESULT", lang, text: explanation });
+    await tellContentScript(tab.id, { type: "SHOW_RESULT", lang, text: explanation, requestId });
   } catch (err) {
+    if (!isLatestRequest(tab.id, requestId)) return;
     console.error("[Explain This] API / explain failed:", err);
     await tellContentScript(tab.id, {
       type: "SHOW_ERROR",
       lang,
       messageKey: "error",
-      customMessage: err?.message || undefined
+      customMessage: err?.message || undefined,
+      requestId
     });
   }
+}
+
+function isLatestRequest(tabId, requestId) {
+  return latestRequestByTab.get(tabId) === requestId;
 }
 
 /** Inject CSS that page stylesheets cannot easily override, then content.js. */
@@ -101,10 +122,6 @@ async function injectContentScript(tabId) {
         #explain-this-extension-host {
           display: block !important;
           position: fixed !important;
-          bottom: 24px !important;
-          top: auto !important;
-          right: 24px !important;
-          left: auto !important;
           width: 320px !important;
           max-width: calc(100vw - 48px) !important;
           min-height: 80px !important;

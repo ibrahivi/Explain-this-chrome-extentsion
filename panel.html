@@ -43,6 +43,11 @@
       color: var(--et-header-text);
       padding: 10px 14px;
       border-bottom: 2px solid var(--et-accent);
+      cursor: grab;
+      user-select: none;
+    }
+    .et-header.dragging {
+      cursor: grabbing;
     }
     .et-title {
       font-size: 13px;
@@ -107,7 +112,7 @@
 </head>
 <body>
   <div class="et-card" id="card">
-    <div class="et-header">
+    <div class="et-header" title="Drag to move">
       <h2 class="et-title" id="title">Explanation</h2>
       <button class="et-close" id="closeBtn" type="button" title="Close">×</button>
     </div>

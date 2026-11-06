@@ -31,6 +31,8 @@ const card = document.getElementById("card");
 const titleEl = document.getElementById("title");
 const bodyEl = document.getElementById("body");
 const closeBtn = document.getElementById("closeBtn");
+const headerEl = document.querySelector(".et-header");
+let dragging = false;
 
 function t(lang) {
   return STRINGS[lang] || STRINGS.en;
@@ -97,8 +99,41 @@ function notifyResize() {
   parent.postMessage({ source: "explain-this-panel", type: "RESIZE", height }, "*");
 }
 
-closeBtn.addEventListener("click", () => {
+closeBtn.addEventListener("click", (event) => {
+  event.stopPropagation();
   parent.postMessage({ source: "explain-this-panel", type: "CLOSE" }, "*");
+});
+
+// Header is the drag handle. Close button is excluded so it still just closes.
+headerEl.addEventListener("mousedown", (event) => {
+  if (event.button !== 0) return;
+  if (event.target.closest("#closeBtn")) return;
+  dragging = true;
+  headerEl.classList.add("dragging");
+  parent.postMessage({
+    source: "explain-this-panel",
+    type: "DRAG_START",
+    screenX: event.screenX,
+    screenY: event.screenY
+  }, "*");
+  event.preventDefault();
+});
+
+window.addEventListener("mousemove", (event) => {
+  if (!dragging) return;
+  parent.postMessage({
+    source: "explain-this-panel",
+    type: "DRAG_MOVE",
+    screenX: event.screenX,
+    screenY: event.screenY
+  }, "*");
+});
+
+window.addEventListener("mouseup", () => {
+  if (!dragging) return;
+  dragging = false;
+  headerEl.classList.remove("dragging");
+  parent.postMessage({ source: "explain-this-panel", type: "DRAG_END" }, "*");
 });
 
 window.addEventListener("message", (event) => {
@@ -106,6 +141,12 @@ window.addEventListener("message", (event) => {
   if (!data || data.source !== "explain-this-host") return;
 
   const theme = data.theme || "normal";
+
+  // Re-announce ready after the content script is re-injected
+  if (data.type === "PING") {
+    parent.postMessage({ source: "explain-this-panel", type: "READY" }, "*");
+    return;
+  }
 
   if (data.type === "SHOW_LOADING") showLoading(data.lang || "en", theme);
   else if (data.type === "SHOW_RESULT") showResult(data.lang || "en", data.text, theme);
