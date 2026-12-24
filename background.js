@@ -57,8 +57,13 @@ async function handleExplainClick(info, tab) {
     return;
   }
 
-  const { apiKey, language } = await chrome.storage.local.get(["apiKey", "language"]);
+  const { apiKey, language, showImages } = await chrome.storage.local.get([
+    "apiKey",
+    "language",
+    "showImages"
+  ]);
   const lang = language || "en";
+  const wantImages = showImages !== false; // on by default
 
   // This click supersedes any explain already running on the same tab.
   const requestId = ++requestCounter;
@@ -85,14 +90,21 @@ async function handleExplainClick(info, tab) {
     return;
   }
 
+  let result;
   try {
-    const explanation = await getExplanation(selectedText, apiKey, lang);
+    result = await getExplanation(selectedText, apiKey, lang);
     if (!isLatestRequest(tab.id, requestId)) {
       console.log("[Explain This] Discarding stale result", requestId);
       return;
     }
-    console.log("[Explain This] Got explanation, length:", explanation.length);
-    await tellContentScript(tab.id, { type: "SHOW_RESULT", lang, text: explanation, requestId });
+    console.log("[Explain This] Got explanation, length:", result.explanation.length, "imageQuery:", result.imageQuery);
+    await tellContentScript(tab.id, {
+      type: "SHOW_RESULT",
+      lang,
+      text: result.explanation,
+      imagesPending: wantImages,
+      requestId
+    });
   } catch (err) {
     if (!isLatestRequest(tab.id, requestId)) return;
     console.error("[Explain This] API / explain failed:", err);
@@ -103,7 +115,21 @@ async function handleExplainClick(info, tab) {
       customMessage: err?.message || undefined,
       requestId
     });
+    return;
   }
+
+  if (!wantImages) return;
+
+  // Pictures arrive after the text so the explanation is never held up.
+  let images = [];
+  try {
+    images = await findImages(result.imageQuery || selectedText.slice(0, 80));
+  } catch (err) {
+    console.warn("[Explain This] Image lookup failed:", err);
+  }
+  if (!isLatestRequest(tab.id, requestId)) return;
+  console.log("[Explain This] Found images:", images.length);
+  await tellContentScript(tab.id, { type: "SHOW_IMAGES", lang, images, requestId });
 }
 
 function isLatestRequest(tabId, requestId) {
@@ -198,6 +224,14 @@ async function getExplanation(text, apiKey, lang) {
   const languageName = LANGUAGE_NAMES[lang] || "English";
   console.log("[Explain This] Calling Groq API…");
 
+  const prompt =
+    `Explain the following text simply, in 2-3 short sentences, in ${languageName}.\n` +
+    `Also give a short ENGLISH search term (1-4 words) naming the main concrete subject, ` +
+    `suitable for finding a photo or diagram of it on Wikipedia.\n` +
+    `Reply with ONLY a JSON object of the form ` +
+    `{"explanation": "...", "imageQuery": "..."} and nothing else.\n\n` +
+    `Text:\n"${text}"`;
+
   let response;
   try {
     response = await fetch("https://api.groq.com/openai/v1/chat/completions", {
@@ -208,12 +242,7 @@ async function getExplanation(text, apiKey, lang) {
       },
       body: JSON.stringify({
         model: "openai/gpt-oss-20b",
-        messages: [
-          {
-            role: "user",
-            content: `Explain the following text simply, in 2-3 short sentences, in ${languageName}:\n\n"${text}"`
-          }
-        ]
+        messages: [{ role: "user", content: prompt }]
       })
     });
   } catch (err) {
@@ -243,5 +272,102 @@ async function getExplanation(text, apiKey, lang) {
     throw new Error("Empty response from the model.");
   }
 
-  return content;
+  return parseModelReply(content);
+}
+
+/**
+ * The model is asked for JSON, but fall back gracefully if it answers
+ * with plain text (or wraps the JSON in a code fence).
+ */
+function parseModelReply(content) {
+  const match = content.match(/\{[\s\S]*\}/);
+  if (match) {
+    try {
+      const obj = JSON.parse(match[0]);
+      if (typeof obj.explanation === "string" && obj.explanation.trim()) {
+        return {
+          explanation: obj.explanation.trim(),
+          imageQuery: typeof obj.imageQuery === "string" ? obj.imageQuery.trim() : ""
+        };
+      }
+    } catch (_err) {
+      // not valid JSON — use the raw text below
+    }
+  }
+  return { explanation: content.trim(), imageQuery: "" };
+}
+
+/**
+ * Find up to `limit` pictures for a topic. Uses Wikipedia's lead images
+ * (most relevant), topped up from Wikimedia Commons. No API key needed.
+ * Returns [{ thumb, title, pageUrl }].
+ */
+async function findImages(query, limit = 3) {
+  query = (query || "").trim();
+  if (!query) return [];
+
+  const images = [];
+  const seen = new Set();
+  const add = (thumb, title, pageUrl) => {
+    if (!thumb || seen.has(thumb) || images.length >= limit) return;
+    seen.add(thumb);
+    images.push({ thumb, title, pageUrl });
+  };
+
+  try {
+    const data = await wikiApi("https://en.wikipedia.org/w/api.php", {
+      generator: "search",
+      gsrsearch: query,
+      gsrlimit: "8",
+      prop: "pageimages|info",
+      inprop: "url",
+      piprop: "thumbnail",
+      pithumbsize: "320"
+    });
+    const pages = (data?.query?.pages || []).slice().sort((a, b) => a.index - b.index);
+    pages.forEach((p) => add(p.thumbnail?.source, p.title, p.fullurl));
+  } catch (err) {
+    console.warn("[Explain This] Wikipedia image search failed:", err);
+  }
+
+  if (images.length < limit) {
+    try {
+      const data = await wikiApi("https://commons.wikimedia.org/w/api.php", {
+        generator: "search",
+        gsrnamespace: "6",
+        gsrsearch: `${query} filetype:bitmap`,
+        gsrlimit: String(limit * 2),
+        prop: "imageinfo",
+        iiprop: "url",
+        iiurlwidth: "320"
+      });
+      const pages = (data?.query?.pages || []).slice().sort((a, b) => a.index - b.index);
+      pages.forEach((p) => {
+        const info = p.imageinfo?.[0];
+        const title = (p.title || "").replace(/^File:/, "").replace(/\.[a-z0-9]+$/i, "");
+        add(info?.thumburl, title, info?.descriptionurl);
+      });
+    } catch (err) {
+      console.warn("[Explain This] Commons image search failed:", err);
+    }
+  }
+
+  return images;
+}
+
+async function wikiApi(endpoint, params) {
+  const url = new URL(endpoint);
+  const all = { action: "query", format: "json", formatversion: "2", origin: "*", ...params };
+  Object.entries(all).forEach(([k, v]) => url.searchParams.set(k, v));
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 8000);
+  try {
+    const res = await fetch(url, { signal: controller.signal });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const data = await res.json();
+    if (data.error) throw new Error(data.error.info || data.error.code);
+    return data;
+  } finally {
+    clearTimeout(timer);
+  }
 }

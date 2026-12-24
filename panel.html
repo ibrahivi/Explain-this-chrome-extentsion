@@ -76,7 +76,7 @@
       font-size: 13px;
       line-height: 1.55;
       color: var(--et-text);
-      max-height: 240px;
+      max-height: 420px;
       overflow-y: auto;
       background: var(--et-card-bg);
     }
@@ -102,6 +102,55 @@
       border: 1px solid var(--et-error-border);
       border-radius: 4px;
       padding: 10px 12px;
+    }
+    .et-spinner-sm {
+      width: 12px;
+      height: 12px;
+    }
+    .et-images-loading {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      margin-top: 12px;
+      font-size: 12px;
+      color: var(--et-text-muted);
+    }
+    .et-images {
+      margin-top: 12px;
+      padding-top: 10px;
+      border-top: 1px solid var(--et-border);
+    }
+    .et-images-label {
+      display: block;
+      font-size: 10px;
+      font-weight: 600;
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+      color: var(--et-text-muted);
+      margin-bottom: 6px;
+    }
+    .et-images-grid {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 6px;
+    }
+    .et-image {
+      display: block;
+      aspect-ratio: 1 / 1;
+      border-radius: 4px;
+      overflow: hidden;
+      border: 1px solid var(--et-border);
+      background: var(--et-surface);
+    }
+    .et-image img {
+      display: block;
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      transition: transform 0.15s;
+    }
+    .et-image:hover img {
+      transform: scale(1.06);
     }
     .et-text {
       white-space: pre-wrap;

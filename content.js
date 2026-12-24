@@ -10,7 +10,7 @@
   console.log("[Explain This] content.js executing");
 
   const HOST_ID = "explain-this-extension-host";
-  const PANEL_VERSION = "2";
+  const PANEL_VERSION = "3";
 
   // Persist across re-injections for this page session
   const state = window.__explainThisState || (window.__explainThisState = {});
@@ -174,7 +174,8 @@
     if (data.type === "RESIZE" && typeof data.height === "number") {
       const iframe = document.getElementById(HOST_ID);
       if (!iframe || state.drag) return;
-      const h = Math.min(Math.max(data.height + 4, 80), 360);
+      const maxH = Math.max(120, Math.min(560, window.innerHeight - 48));
+      const h = Math.min(Math.max(data.height + 4, 80), maxH);
       iframe.dataset.etHeight = `${h}px`;
       forceIframeStyle(iframe, state.currentLang || "en");
       return;

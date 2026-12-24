@@ -8,6 +8,7 @@ const saveBtn = document.getElementById("saveBtn");
 const keyStatus = document.getElementById("keyStatus");
 const langButtons = document.querySelectorAll(".lang-btn");
 const themeButtons = document.querySelectorAll(".theme-btn");
+const imageButtons = document.querySelectorAll(".images-btn");
 
 function renderKeyStatus(hasKey) {
   const textEl = keyStatus.querySelector(".text");
@@ -34,11 +35,18 @@ function renderTheme(theme) {
   });
 }
 
+function renderImages(enabled) {
+  imageButtons.forEach((btn) => {
+    btn.classList.toggle("active", (btn.dataset.images === "on") === enabled);
+  });
+}
+
 // Load settings when the popup opens (default theme = normal)
-chrome.storage.local.get(["apiKey", "language", "theme"], (data) => {
+chrome.storage.local.get(["apiKey", "language", "theme", "showImages"], (data) => {
   renderKeyStatus(Boolean(data.apiKey));
   renderLanguage(data.language || "en");
   renderTheme(data.theme || "normal");
+  renderImages(data.showImages !== false); // on by default
 });
 
 saveBtn.addEventListener("click", async () => {
@@ -63,5 +71,13 @@ themeButtons.forEach((btn) => {
     const theme = btn.dataset.theme;
     await chrome.storage.local.set({ theme });
     renderTheme(theme);
+  });
+});
+
+imageButtons.forEach((btn) => {
+  btn.addEventListener("click", async () => {
+    const enabled = btn.dataset.images === "on";
+    await chrome.storage.local.set({ showImages: enabled });
+    renderImages(enabled);
   });
 });

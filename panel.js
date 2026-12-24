@@ -9,21 +9,30 @@ const STRINGS = {
     close: "Close",
     thinking: "Thinking…",
     noKey: "No API key set. Open the extension popup and save your Groq key.",
-    error: "Something went wrong. Please try again."
+    error: "Something went wrong. Please try again.",
+    findingImages: "Finding pictures…",
+    imagesLabel: "Pictures",
+    imageSource: "Open on Wikipedia"
   },
   tr: {
     title: "Açıklama",
     close: "Kapat",
     thinking: "Düşünülüyor…",
     noKey: "API anahtarı ayarlanmamış. Eklenti penceresini açıp Groq anahtarınızı kaydedin.",
-    error: "Bir şeyler ters gitti. Lütfen tekrar deneyin."
+    error: "Bir şeyler ters gitti. Lütfen tekrar deneyin.",
+    findingImages: "Görseller aranıyor…",
+    imagesLabel: "Görseller",
+    imageSource: "Wikipedia'da aç"
   },
   ar: {
     title: "الشرح",
     close: "إغلاق",
     thinking: "جارٍ التفكير…",
     noKey: "لم يتم تعيين مفتاح API. افتح نافذة الإضافة واحفظ مفتاح Groq.",
-    error: "حدث خطأ ما. يرجى المحاولة مرة أخرى."
+    error: "حدث خطأ ما. يرجى المحاولة مرة أخرى.",
+    findingImages: "جارٍ البحث عن صور…",
+    imagesLabel: "صور",
+    imageSource: "فتح في ويكيبيديا"
   }
 };
 
@@ -70,14 +79,82 @@ function showLoading(lang, theme) {
   notifyResize();
 }
 
-function showResult(lang, text, theme) {
+function showResult(lang, text, theme, imagesPending) {
   applyPanelTheme(theme);
-  setChrome(lang);
+  const s = setChrome(lang);
   const p = document.createElement("p");
   p.className = "et-text";
   p.textContent = text || "";
   bodyEl.replaceChildren(p);
+
+  if (imagesPending) {
+    const wrap = document.createElement("div");
+    wrap.className = "et-images-loading";
+    wrap.id = "imagesSlot";
+    const spinner = document.createElement("div");
+    spinner.className = "et-spinner et-spinner-sm";
+    const label = document.createElement("span");
+    label.textContent = s.findingImages;
+    wrap.append(spinner, label);
+    bodyEl.appendChild(wrap);
+  }
   notifyResize();
+}
+
+/** Replace the "Finding pictures…" placeholder with a row of thumbnails. */
+function showImages(lang, images, theme) {
+  applyPanelTheme(theme);
+  const s = t(lang);
+  const slot = document.getElementById("imagesSlot");
+  if (!slot) return; // card moved on to another explanation
+
+  const list = Array.isArray(images) ? images.filter((img) => isSafeUrl(img?.thumb)) : [];
+  if (list.length === 0) {
+    slot.remove();
+    notifyResize();
+    return;
+  }
+
+  const section = document.createElement("div");
+  section.className = "et-images";
+  section.id = "imagesSlot";
+  const label = document.createElement("span");
+  label.className = "et-images-label";
+  label.textContent = s.imagesLabel;
+  const grid = document.createElement("div");
+  grid.className = "et-images-grid";
+
+  list.forEach((img) => {
+    const link = document.createElement("a");
+    link.className = "et-image";
+    link.target = "_blank";
+    link.rel = "noopener noreferrer";
+    if (isSafeUrl(img.pageUrl)) link.href = img.pageUrl;
+    link.title = img.title ? `${img.title} — ${s.imageSource}` : s.imageSource;
+
+    const el = document.createElement("img");
+    el.src = img.thumb;
+    el.alt = img.title || "";
+    el.loading = "eager";
+    el.referrerPolicy = "no-referrer";
+    el.addEventListener("load", notifyResize);
+    el.addEventListener("error", () => {
+      link.remove();
+      if (!grid.children.length) section.remove();
+      notifyResize();
+    });
+
+    link.appendChild(el);
+    grid.appendChild(link);
+  });
+
+  section.append(label, grid);
+  slot.replaceWith(section);
+  notifyResize();
+}
+
+function isSafeUrl(url) {
+  return typeof url === "string" && /^https:\/\//i.test(url);
 }
 
 function showError(lang, messageKey, customMessage, theme) {
@@ -149,7 +226,9 @@ window.addEventListener("message", (event) => {
   }
 
   if (data.type === "SHOW_LOADING") showLoading(data.lang || "en", theme);
-  else if (data.type === "SHOW_RESULT") showResult(data.lang || "en", data.text, theme);
+  else if (data.type === "SHOW_RESULT") {
+    showResult(data.lang || "en", data.text, theme, data.imagesPending);
+  } else if (data.type === "SHOW_IMAGES") showImages(data.lang || "en", data.images, theme);
   else if (data.type === "SHOW_ERROR") {
     showError(data.lang || "en", data.messageKey, data.customMessage, theme);
   }
